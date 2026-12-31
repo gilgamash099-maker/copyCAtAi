@@ -1,5 +1,3 @@
-import * as xb from 'xrblocks';
-import { CardVaultScene } from './scene/CardVaultScene.ts';
 import { VaultAppController } from './ui/vaultApp.ts';
 import { mountPhoneCompanionMode } from './ui/phoneMode.ts';
 
@@ -19,18 +17,6 @@ document.addEventListener('DOMContentLoaded', () => {
     return;
   }
 
-  // Desktop & WebXR spatial sorting vault
-  const vaultScene = new CardVaultScene();
-  const options = new xb.Options();
-  options.ai.promptForApiKey = false;
-
-  xb.add(vaultScene);
-  xb.init(options)
-    .then(() => {
-      new VaultAppController(hudRoot, vaultScene);
-    })
-    .catch((err) => {
-      console.error('XR Blocks initialization failed:', err);
-      new VaultAppController(hudRoot, vaultScene);
-    });
+  // Desktop Live Host Sorting Console
+  new VaultAppController(hudRoot);
 });

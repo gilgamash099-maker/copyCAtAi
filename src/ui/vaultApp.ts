@@ -18,7 +18,6 @@ import {
   type FormResponseRow,
 } from '../services/workspaceService.ts';
 import { LiveAudioClient } from '../services/liveAudioService.ts';
-import type { CardVaultScene } from '../scene/CardVaultScene.ts';
 import type {
   ChatMessage,
   PriceSourceCitation,
@@ -29,7 +28,6 @@ import type {
 } from '../types.ts';
 import { SORT_BIN_META } from '../types.ts';
 
-type ViewMode = 'host' | 'vault3d';
 type DrawerKind = 'none' | 'phone' | 'vault' | 'workspace' | 'voice' | 'inspect';
 type ScanStage = 'idle' | 'capturing' | 'identifying' | 'sorting' | 'sorted';
 
@@ -105,7 +103,6 @@ function renderGoogleSignInIcon(): string {
 
 export class VaultAppController {
   private container: HTMLElement;
-  private scene: CardVaultScene;
 
   private isCheckingAuth = true;
   private user: User | null = null;
@@ -118,7 +115,6 @@ export class VaultAppController {
   private syncWs: WebSocket | null = null;
   private liveAudio = new LiveAudioClient();
 
-  private viewMode: ViewMode = 'host';
   private activeDrawer: DrawerKind = 'none';
   private inspectedCardId: number | null = null;
   private filterBin: SortBinId | 'all' = 'all';
@@ -172,22 +168,8 @@ export class VaultAppController {
     onConfirm: () => Promise<void> | void;
   } | null = null;
 
-  constructor(container: HTMLElement, scene: CardVaultScene) {
+  constructor(container: HTMLElement) {
     this.container = container;
-    this.scene = scene;
-
-    this.scene.onBinSelected = (binId) => {
-      this.filterBin = binId;
-      this.activeDrawer = 'vault';
-      this.render();
-      this.showToast(`Opened ${SORT_BIN_META[binId].label}`);
-    };
-    this.scene.onCardSelected = (card) => {
-      this.inspectedCardId = card.id;
-      this.scene.focusCard(card.id);
-      this.activeDrawer = 'inspect';
-      this.render();
-    };
 
     initAuth(
       (signedInUser) => {
@@ -241,7 +223,7 @@ export class VaultAppController {
           if (this.liveFrameObjectUrl !== prevUrl) URL.revokeObjectURL(prevUrl);
         }, 250);
       }
-    } else if (!wasConnected || (this.viewMode === 'host' && !this.cameraStream && !img)) {
+    } else if (!wasConnected || (!this.cameraStream && !img)) {
       if (prevUrl && prevUrl !== nextUrl) URL.revokeObjectURL(prevUrl);
       this.render();
     } else if (prevUrl && prevUrl !== nextUrl) {
@@ -262,8 +244,6 @@ export class VaultAppController {
     this.phoneConnected = false;
     this.livePhoneFrame = '';
     this.revokeLiveFrameUrl();
-    this.scene.syncCards([]);
-    this.scene.setStatus('Sign in to host live scans');
   }
 
   private showToast(msg: string) {
@@ -303,11 +283,7 @@ export class VaultAppController {
       if (cardsRes.ok) {
         const data = (await cardsRes.json()) as { cards?: SportsCard[] };
         this.cards = data.cards || [];
-        this.scene.syncCards(this.cards);
       }
-      this.scene.setStatus(
-        this.session ? `Live host ready · ${this.session.pairCode}` : 'Vault connected',
-      );
       await this.connectSyncSocket();
       this.render();
     } catch (err) {
@@ -380,18 +356,15 @@ export class VaultAppController {
           } else if (msg.type === 'card_added' && msg.card) {
             if (!this.cards.some((c) => c.id === msg.card!.id)) {
               this.cards.unshift(msg.card);
-              this.scene.syncCards(this.cards, msg.card.id);
               this.scanStage = 'sorted';
               this.scanStatusMsg = `Sorted ${msg.card.year || ''} ${formatSetLabel(msg.card)} · ${msg.card.parallel || 'Base'} → ${SORT_BIN_META[msg.card.sortBin].label}`.trim();
               this.showToast(`Sorted: ${msg.card.year || ''} ${formatSetLabel(msg.card)} · ${msg.card.parallel || 'Base'}`);
             }
           } else if (msg.type === 'card_updated' && msg.card) {
             this.cards = this.cards.map((c) => (c.id === msg.card!.id ? msg.card! : c));
-            this.scene.syncCards(this.cards, msg.card.id);
             this.render();
           } else if (msg.type === 'card_deleted' && msg.cardId) {
             this.cards = this.cards.filter((c) => c.id !== msg.cardId);
-            this.scene.syncCards(this.cards);
             this.render();
           }
         } catch {
@@ -482,7 +455,6 @@ export class VaultAppController {
       if (!this.cards.some((c) => c.id === saveJson.card!.id)) {
         this.cards.unshift(saveJson.card);
       }
-      this.scene.syncCards(this.cards, saveJson.card.id);
       this.scanStage = 'sorted';
       this.scanStatusMsg = `Sorted ${saveJson.card.year || ''} ${formatSetLabel(saveJson.card)} · ${saveJson.card.parallel || 'Base'} → ${SORT_BIN_META[saveJson.card.sortBin].label}`.trim();
       this.showToast(this.scanStatusMsg);
@@ -527,7 +499,6 @@ export class VaultAppController {
         if (json.ebayTitle) card.ebayTitle = json.ebayTitle;
         if (json.ebayDescription) card.ebayDescription = json.ebayDescription;
         card.priceSources = JSON.stringify(this.priceCompSources);
-        this.scene.syncCards(this.cards, card.id);
       }
       this.showToast(`Live comps updated: $${Number(json.midUsd || 0).toFixed(2)}`);
     } catch (err) {
@@ -580,7 +551,6 @@ export class VaultAppController {
       for (const c of added) {
         if (!this.cards.some((existing) => existing.id === c.id)) this.cards.unshift(c);
       }
-      this.scene.syncCards(this.cards);
       this.scanStage = 'sorted';
       this.scanStatusMsg = `Video pan logged ${added.length} card(s) into sorting bins.`;
       this.showToast(this.scanStatusMsg);
@@ -871,10 +841,6 @@ export class VaultAppController {
               <div class="cv-brand-title">CardVault XR</div>
               <div class="cv-brand-sub">${this.cards.length} cards · $${totalUsd.toFixed(2)}</div>
             </div>
-          </div>
-          <div class="cv-row" style="background:var(--cv-surface);border:1px solid var(--cv-border);border-radius:11px;padding:4px;">
-            <button class="cv-btn cv-btn-sm ${this.viewMode === 'host' ? 'cv-btn-primary' : ''}" data-action="view-host">Live Host</button>
-            <button class="cv-btn cv-btn-sm ${this.viewMode === 'vault3d' ? 'cv-btn-primary' : ''}" data-action="view-3d">3D Vault</button>
           </div>
         </div>
         <div class="cv-top-stats cv-interactive">
@@ -1326,7 +1292,7 @@ export class VaultAppController {
             <div class="cv-feature-list">
               <div>• Live phone camera stream straight into the host monitor</div>
               <div>• Simple card feed highlighting Year, Set & Parallel</div>
-              <div>• Live sorting bins synced to the 3D XR Vault</div>
+              <div>• Live sorting bins (Slabs, Singles, Team Lots, Bulk)</div>
               <div>• eBay CSV export, Google Sheets sync & Buyer Offer Forms</div>
             </div>
             <button class="gsi-material-button" id="cv-google-signin" ${this.isLoggingIn ? 'disabled' : ''}>
@@ -1355,7 +1321,7 @@ export class VaultAppController {
     this.container.innerHTML = `
       ${this.renderTopBar()}
       ${this.toastMsg ? `<div class="cv-toast cv-interactive">${esc(this.toastMsg)}</div>` : ''}
-      ${this.viewMode === 'host' ? this.renderHostConsole() : ''}
+      ${this.renderHostConsole()}
       ${
         this.activeDrawer !== 'none'
           ? `<div class="cv-drawer-backdrop cv-interactive" data-action="close-drawer-bg">
@@ -1406,7 +1372,6 @@ export class VaultAppController {
         this.priceCompSummary = '';
         this.priceCompSources = [];
         this.deepGradeAnalysis = '';
-        this.scene.focusCard(id);
         this.activeDrawer = 'inspect';
         this.render();
       });
@@ -1417,13 +1382,6 @@ export class VaultAppController {
         const act = (el as HTMLElement).dataset.action;
         if (act === 'close-drawer-bg' && ev.target !== el) return;
         if (act === 'close-drawer' || act === 'close-drawer-bg') {
-          this.activeDrawer = 'none';
-          this.render();
-        } else if (act === 'view-host') {
-          this.viewMode = 'host';
-          this.render();
-        } else if (act === 'view-3d') {
-          this.viewMode = 'vault3d';
           this.activeDrawer = 'none';
           this.render();
         } else if (act === 'logout') {
@@ -1557,7 +1515,6 @@ export class VaultAppController {
         if (res.ok) {
           const card = this.cards.find((c) => c.id === id);
           if (card) card.sortBin = sortBin;
-          this.scene.syncCards(this.cards, id);
           this.showToast(`Sorted into ${SORT_BIN_META[sortBin].label}`);
         }
       });
@@ -1604,7 +1561,6 @@ export class VaultAppController {
             if (res.ok) {
               this.cards = this.cards.filter((x) => x.id !== id);
               this.activeDrawer = 'none';
-              this.scene.syncCards(this.cards);
               this.showToast('Card deleted');
             }
           },
