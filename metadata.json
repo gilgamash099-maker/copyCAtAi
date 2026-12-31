@@ -1,0 +1,6 @@
+{
+  "name": "CardVault XR",
+  "description": "Spatial sports card live-scanner, automated sorter, pricing estimator, Google Sheets sync, and eBay listing studio with phone companion link.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
