@@ -663,11 +663,26 @@ async function startServer() {
         return;
       }
 
+      broadcastToUser(found.user.id, {
+        type: 'scan_status',
+        stage: 'identifying',
+        message: 'Reading Year, Set & Parallel from phone scan...',
+        previewDataUrl: thumbnailDataUrl.length < 180_000 ? thumbnailDataUrl : '',
+      });
+
       const scan = await analyzeCardImage(imageDataUrl, fastMode);
+
+      broadcastToUser(found.user.id, {
+        type: 'scan_status',
+        stage: 'sorting',
+        message: `Identified ${scan.year || ''} ${scan.setName || scan.brand} (${scan.parallel}) — sorting...`.trim(),
+      });
+
       const card = await insertCardForUserId(found.user.id, {
         ...scan,
         scanSource: 'phone_link',
         decisionSummary: scan.decision ? JSON.stringify(scan.decision) : '',
+        priceSources: JSON.stringify(scan.priceSources ?? []),
         thumbnailDataUrl: thumbnailDataUrl.length < 180_000 ? thumbnailDataUrl : '',
       });
       await incrementSessionScanCount(found.session.id);
@@ -676,6 +691,12 @@ async function startServer() {
         type: 'card_added',
         card,
         source: 'phone_link',
+      });
+      broadcastToUser(found.user.id, {
+        type: 'scan_status',
+        stage: 'sorted',
+        message: `Sorted ${card.year} ${card.setName || card.brand} · ${card.parallel}`,
+        cardId: card.id,
       });
 
       res.status(201).json({ card, scan });
@@ -704,6 +725,7 @@ async function startServer() {
           ...scan,
           scanSource: 'ftp_drop',
           decisionSummary: scan.decision ? JSON.stringify(scan.decision) : '',
+          priceSources: JSON.stringify(scan.priceSources ?? []),
           thumbnailDataUrl: thumb.length < 180_000 ? thumb : '',
         });
         broadcastToUser(user.id, { type: 'card_added', card, source: 'ftp_drop' });
@@ -963,7 +985,7 @@ async function startServer() {
   // ── Vite Middleware (Dev) or Static Dist (Production) ───────────────────────
   if (!isProduction) {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -979,7 +1001,7 @@ async function startServer() {
 
   // ── HTTP + WebSocket Servers ────────────────────────────────────────────────
   const server = http.createServer(app);
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false });
 
   server.on('upgrade', (req, socket, head) => {
     const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
@@ -1022,12 +1044,87 @@ async function startServer() {
         syncClientsByUserId.set(registeredUserId, bucket);
       }
       bucket.add(clientWs);
-      clientWs.send(JSON.stringify({ type: 'sync_connected', ok: true }));
+      clientWs.send(JSON.stringify({ type: 'sync_connected', ok: true, isPhone: Boolean(pairCode && !token) }));
+
+      const isPhoneClient = Boolean(pairCode && !token);
+      if (isPhoneClient) {
+        for (const ws of bucket) {
+          if (ws !== clientWs && ws.readyState === ws.OPEN) {
+            ws.send(JSON.stringify({ type: 'phone_status', connected: true, pairCode }));
+          }
+        }
+      }
+
+      clientWs.on('message', (raw, isBinary) => {
+        if (registeredUserId === null) return;
+        const set = syncClientsByUserId.get(registeredUserId);
+        if (!set) return;
+
+        // Fast binary path for live camera preview JPEG frames (no JSON/base64 overhead)
+        if (isBinary) {
+          const byteLength = Buffer.isBuffer(raw)
+            ? raw.length
+            : Array.isArray(raw)
+              ? raw.reduce((sum, buf) => sum + buf.length, 0)
+              : raw.byteLength;
+          if (byteLength === 0 || byteLength > 120_000) return;
+          for (const ws of set) {
+            if (ws !== clientWs && ws.readyState === ws.OPEN && ws.bufferedAmount < 120_000) {
+              ws.send(raw, { binary: true });
+            }
+          }
+          return;
+        }
+
+        try {
+          const msg = JSON.parse(raw.toString()) as {
+            type?: string;
+            frameDataUrl?: string;
+            stage?: string;
+            message?: string;
+          };
+
+          if (
+            msg.type === 'live_frame' &&
+            typeof msg.frameDataUrl === 'string' &&
+            msg.frameDataUrl.startsWith('data:image/') &&
+            msg.frameDataUrl.length < 160_000
+          ) {
+            const payload = JSON.stringify({
+              type: 'live_frame',
+              frameDataUrl: msg.frameDataUrl,
+            });
+            for (const ws of set) {
+              if (ws !== clientWs && ws.readyState === ws.OPEN && ws.bufferedAmount < 160_000) {
+                ws.send(payload);
+              }
+            }
+          } else if (msg.type === 'scan_status') {
+            const payload = JSON.stringify({
+              type: 'scan_status',
+              stage: String(msg.stage || 'idle').slice(0, 32),
+              message: String(msg.message || '').slice(0, 200),
+            });
+            for (const ws of set) {
+              if (ws !== clientWs && ws.readyState === ws.OPEN) ws.send(payload);
+            }
+          }
+        } catch {
+          // ignore malformed sync message
+        }
+      });
 
       clientWs.on('close', () => {
         if (registeredUserId !== null) {
           const set = syncClientsByUserId.get(registeredUserId);
           set?.delete(clientWs);
+          if (isPhoneClient && set) {
+            for (const ws of set) {
+              if (ws.readyState === ws.OPEN) {
+                ws.send(JSON.stringify({ type: 'phone_status', connected: false, pairCode }));
+              }
+            }
+          }
           if (set && set.size === 0) syncClientsByUserId.delete(registeredUserId);
         }
       });

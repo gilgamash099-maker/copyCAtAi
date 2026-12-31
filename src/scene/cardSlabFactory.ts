@@ -192,18 +192,25 @@ export function createCardFaceTexture(
       ctx.fillText('AUTO', bx + 20, 162);
     }
 
-    // Nameplate
+    // Nameplate — simple description: Player, Year · Set, Parallel
+    const setLabel =
+      card.setName && card.setName !== 'Base'
+        ? `${card.brand} ${card.setName}`.trim()
+        : card.brand || card.sport;
     ctx.fillStyle = '#f8fafc';
     ctx.font = 'bold 34px "Google Sans", Arial, sans-serif';
-    ctx.fillText(card.playerName.slice(0, 20), 54, 518);
+    ctx.fillText(card.playerName.slice(0, 20), 54, 514);
 
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '22px "Google Sans", Arial, sans-serif';
-    ctx.fillText(`${card.team || card.brand}`.slice(0, 28), 54, 554);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = 'bold 22px "Google Sans", Arial, sans-serif';
+    ctx.fillText(`${card.year || '----'}  ·  ${setLabel}`.slice(0, 28), 54, 550);
+
+    ctx.fillStyle = accent;
+    ctx.font = 'bold 21px "Google Sans", Arial, sans-serif';
     ctx.fillText(
-      `${card.parallel}${card.serialNumber ? `  ·  ${card.serialNumber}` : ''}`.slice(0, 30),
+      `PARALLEL: ${card.parallel || 'Base'}${card.serialNumber ? ` (${card.serialNumber})` : ''}`.slice(0, 30),
       54,
-      588,
+      586,
     );
 
     // Price footer bar
